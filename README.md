@@ -54,14 +54,14 @@ uses Socket.IO on the laptop.
 | Q | Pairing QR code |
 | S | Sound effects on / off |
 | B | Blackout |
-| F | Full screen |
+| F, or double-click | Full screen (also from the phone: FX > Laptop full screen) |
 | Mouse drag, wheel | Orbit and zoom the 3D scenes (slides 14, 15, 17) |
 
 ## Phone remote
 
 - **Prev / Next**, and a grid to jump to any slide (tap the slide card).
 - **Notes**: the video script for the slide, with the live numbers; the text size is adjustable. A 10-minute clock (tap to start or reset).
-- **Laser**: the pad is the screen. Choose a red dot or a spotlight.
+- **Laser**: the dashed frame is the screen (the margin around it reaches the edges). Red dot or spotlight; it glides between points and disappears within about a second if the phone locks or loses the connection.
 - **3D**: drag to orbit, pinch to zoom, auto-rotate, reset, burst. It opens by itself on 3D slides.
 - **FX**: sound effects, auto sounds on/off, blackout, replay.
 - **Slide action** button (gold) when the slide has one.
@@ -84,6 +84,6 @@ Reduced-motion is respected: entrances, morphs and counters jump to their final 
 
 - Local mode (`npm run present`): the phone and the laptop must be on the same network. Online mode removes this limit.
 - Online mode: anyone with the **Control** link can drive the slides, so share it only in the call.
-- Browsers do not let a page go full screen or play sound by itself: press F and click once on the laptop.
+- Browsers do not let a page go full screen or play sound by itself. From the phone, leaving full screen is immediate; entering it shows a prompt on the laptop and the next click there does it. Followers get the same invitation when they join.
 - The laser uses a touch pad on the phone, not the phone's gyroscope (that would need HTTPS on the local network).
 - Built for a laptop or projector in landscape. On a 16:10 screen the 16:9 slides get thin black bands.

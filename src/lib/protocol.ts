@@ -19,6 +19,7 @@ export interface SlideState {
   sounds: boolean
   titles: string[] // running order, for the phone's jump grid
   fx: { trigger: number; replay: number } // action counters of the current slide, mirrored by followers
+  fullscreen: boolean // presenter screen is in full screen
 }
 
 export type SoundName = "chime" | "whoosh" | "impact" | "tick" | "rise" | "applause"
@@ -37,4 +38,5 @@ export type Command =
   | { type: "sound"; name: SoundName }
   | { type: "sounds"; on: boolean }
   | { type: "blackout" }
+  | { type: "fullscreen" }
   | { type: "clock"; action: "start" | "reset" }

@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { AnimatePresence, motion } from "motion/react"
 import { connect, wakeRelay, RELAY_URL, type Link } from "@/lib/socket"
+import { enterFullscreen, exitFullscreen, fullscreenSupported, useFullscreen } from "@/lib/fullscreen"
 import type { Command, SlideState, SoundName } from "@/lib/protocol"
 import { cn, asset } from "@/lib/utils"
 
@@ -190,18 +191,41 @@ function Pad({ children, className, ...rest }: { children?: ReactNode; className
 function LaserPad({ send }: { send: (c: Command, h?: boolean) => void }) {
   const [mode, setMode] = useState<"dot" | "spotlight">("dot")
   const [pt, setPt] = useState<{ x: number; y: number } | null>(null)
-  const raf = useRef(0), pending = useRef<{ x: number; y: number } | null>(null)
+  const raf = useRef(0), last = useRef<{ x: number; y: number } | null>(null), finger = useRef<number | null>(null)
+  const modeRef = useRef(mode)
+  modeRef.current = mode
+  /** The dashed frame inside the pad is the screen; the margin around it clamps to the edge, so corners are easy to reach. */
   const at = (e: React.PointerEvent<HTMLDivElement>) => {
-    const r = e.currentTarget.getBoundingClientRect()
-    return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) }
+    const r = e.currentTarget.getBoundingClientRect(), m = 12
+    return {
+      x: Math.round(Math.min(1, Math.max(0, (e.clientX - r.left - m) / (r.width - 2 * m))) * 1000) / 1000,
+      y: Math.round(Math.min(1, Math.max(0, (e.clientY - r.top - m) / (r.height - 2 * m))) * 1000) / 1000,
+    }
   }
+  const flush = () => { raf.current = 0; if (last.current) send({ type: "laser", ...last.current, mode: modeRef.current }, false) }
   const push = (p: { x: number; y: number }) => {
-    setPt(p); pending.current = p
-    if (!raf.current) raf.current = requestAnimationFrame(() => {
-      raf.current = 0
-      if (pending.current) send({ type: "laser", ...pending.current, mode }, false)
-    })
+    setPt(p); last.current = p
+    if (!raf.current) raf.current = requestAnimationFrame(flush)
   }
+  const end = useCallback(() => {
+    if (finger.current === null) return
+    finger.current = null; last.current = null; setPt(null)
+    cancelAnimationFrame(raf.current); raf.current = 0
+    send({ type: "laserEnd" }, false)
+  }, [send])
+  // while the finger rests, repeat the point: the screen drops a dot it has not heard from for a second
+  useEffect(() => {
+    if (!pt) return
+    const t = window.setInterval(() => { if (last.current) send({ type: "laser", ...last.current, mode: modeRef.current }, false) }, 400)
+    return () => clearInterval(t)
+  }, [pt !== null, send])
+  // phone locked, app switched, tab left: release the laser
+  useEffect(() => {
+    const hide = () => { if (document.hidden) end() }
+    document.addEventListener("visibilitychange", hide)
+    return () => { document.removeEventListener("visibilitychange", hide); end() }
+  }, [end])
+
   return (
     <>
       <div className="mb-2 flex items-center gap-2">
@@ -214,13 +238,20 @@ function LaserPad({ send }: { send: (c: Command, h?: boolean) => void }) {
       </div>
       <div className="flex min-h-0 flex-1 items-center">
         <Pad className="aspect-video w-full"
-          onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); buzz(6); push(at(e)) }}
-          onPointerMove={(e) => { if (e.buttons || e.pointerType === "touch") push(at(e)) }}
-          onPointerUp={() => { setPt(null); pending.current = null; send({ type: "laserEnd" }, false) }}
-          onPointerCancel={() => { setPt(null); send({ type: "laserEnd" }, false) }}>
+          onPointerDown={(e) => {
+            if (finger.current !== null) return // one finger drives the laser; a second one is ignored
+            finger.current = e.pointerId
+            e.currentTarget.setPointerCapture(e.pointerId); buzz(6); push(at(e))
+          }}
+          onPointerMove={(e) => { if (e.pointerId === finger.current) push(at(e)) }}
+          onPointerUp={(e) => { if (e.pointerId === finger.current) end() }}
+          onPointerCancel={(e) => { if (e.pointerId === finger.current) end() }}
+          onLostPointerCapture={(e) => { if (e.pointerId === finger.current) end() }}
+          onContextMenu={(e) => e.preventDefault()}>
           <div className="pointer-events-none absolute inset-3 rounded-lg border border-dashed border-line" />
           {!pt && <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-[14px] text-faint">Touch and drag: this pad is the screen</div>}
-          {pt && <div className="pointer-events-none absolute h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#ff5a4a] shadow-[0_0_14px_4px_rgba(255,74,61,0.6)]" style={{ left: `${pt.x * 100}%`, top: `${pt.y * 100}%` }} />}
+          {pt && <div className="pointer-events-none absolute h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#ff5a4a] shadow-[0_0_14px_4px_rgba(255,74,61,0.6)]"
+            style={{ left: `calc(12px + ${pt.x} * (100% - 24px))`, top: `calc(12px + ${pt.y} * (100% - 24px))` }} />}
         </Pad>
       </div>
     </>
@@ -267,6 +298,8 @@ function OrbitPad({ send, enabled }: { send: (c: Command, h?: boolean) => void; 
 const SOUNDS: [SoundName, string][] = [["chime", "Chime"], ["whoosh", "Whoosh"], ["impact", "Impact"], ["rise", "Rise"], ["tick", "Tick"], ["applause", "Applause"]]
 
 function Fx({ send, s }: { send: (c: Command, h?: boolean) => void; s: SlideState }) {
+  const full = useFullscreen()
+  const phoneFull = { supported: fullscreenSupported(), full, toggle: () => void (full ? exitFullscreen() : enterFullscreen()) }
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
       <span className="spaced text-[11px] font-semibold text-gold">Sound effects</span>
@@ -279,8 +312,10 @@ function Fx({ send, s }: { send: (c: Command, h?: boolean) => void; s: SlideStat
         <Btn on={s.blackout} onClick={() => send({ type: "blackout" })}>{s.blackout ? "Show screen" : "Blackout"}</Btn>
         <Btn onClick={() => send({ type: "replay" })}>Replay animation</Btn>
         <Btn onClick={() => send({ type: "goto", index: 0 })}>Back to cover</Btn>
+        <Btn on={s.fullscreen} onClick={() => send({ type: "fullscreen" })}>{s.fullscreen ? "Laptop: exit full" : "Laptop full screen"}</Btn>
+        {phoneFull.supported && <Btn on={phoneFull.full} onClick={phoneFull.toggle}>{phoneFull.full ? "Phone: exit full" : "Phone full screen"}</Btn>}
       </div>
-      <p className="mt-4 text-[12px] leading-relaxed text-faint">Sounds play on the laptop. Browsers only allow audio after one click or key press on the laptop.</p>
+      <p className="mt-4 text-[12px] leading-relaxed text-faint">Sounds play on the laptop. Browsers only allow audio, and entering full screen, after a click or key press on the laptop: if it does not switch at once, the laptop shows a prompt and the next click there does it.</p>
     </div>
   )
 }

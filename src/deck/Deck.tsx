@@ -6,7 +6,8 @@ import Reveal from "reveal.js"
 import { Stage } from "@/stage/Stage"
 import { SLIDES } from "@/deck/slides"
 import { progressBus } from "@/deck/bus"
-import { Laser, QrPanel, Hud, Tooltip, Blackout, type LaserState } from "@/deck/overlays"
+import { Laser, QrPanel, Hud, Tooltip, Blackout, FullscreenPrompt, type LaserState } from "@/deck/overlays"
+import { enterFullscreen, exitFullscreen, isFullscreen, useFullscreen } from "@/lib/fullscreen"
 import { connect, wakeRelay, RELAY_URL, type Link } from "@/lib/socket"
 import { play, unlockAudio, audioReady } from "@/lib/sound"
 import type { Command, SlideState, SoundName } from "@/lib/protocol"
@@ -62,9 +63,44 @@ export function Deck({ follow = null }: { follow?: string | null }) {
     bump(setTriggers, i)
     def.onTrigger?.({ stage: live.current.stage, play: (s) => snd(s, true) })
   }, [replay, snd])
+  const full = useFullscreen()
+  const [fsPrompt, setFsPrompt] = useState<string | null>(null)
   const toggleFull = useCallback(() => {
-    if (document.fullscreenElement) void document.exitFullscreen()
-    else void document.documentElement.requestFullscreen?.().catch(() => {})
+    setFsPrompt(null)
+    if (isFullscreen()) void exitFullscreen()
+    else void enterFullscreen()
+  }, [])
+  // asked from the phone: leaving works remotely, entering needs a click or key on this machine
+  const requestFull = useCallback(() => {
+    if (isFullscreen()) { void exitFullscreen(); return }
+    void enterFullscreen().then((ok) => { if (!ok) setFsPrompt("Full screen requested from the phone · click anywhere") })
+  }, [])
+  useEffect(() => { if (full) setFsPrompt(null) }, [full])
+  useEffect(() => {
+    if (!fsPrompt) return
+    const go = (e: Event) => {
+      if (e instanceof KeyboardEvent && (e.key === "f" || e.key === "F")) return // F already toggles
+      if (e instanceof KeyboardEvent && e.key === "Escape") { setFsPrompt(null); return }
+      void enterFullscreen(); setFsPrompt(null)
+    }
+    const t = window.setTimeout(() => setFsPrompt(null), 15000)
+    window.addEventListener("pointerdown", go, true)
+    window.addEventListener("keydown", go, true)
+    return () => { clearTimeout(t); window.removeEventListener("pointerdown", go, true); window.removeEventListener("keydown", go, true) }
+  }, [fsPrompt])
+
+  useEffect(() => {
+    const dbl = (e: MouseEvent) => { if (!(e.target as Element).closest("button, a, input, [data-tip]")) toggleFull() }
+    window.addEventListener("dblclick", dbl)
+    return () => window.removeEventListener("dblclick", dbl)
+  }, [toggleFull])
+
+  // laser watchdog: the phone repeats its point while a finger is down; silence means it was lost (locked
+  // phone, dropped connection), so the dot never stays frozen on screen
+  const laserAt = useRef(0)
+  useEffect(() => {
+    const t = window.setInterval(() => { if (laserAt.current && Date.now() - laserAt.current > 1200) { laserAt.current = 0; setLaser(null) } }, 250)
+    return () => clearInterval(t)
   }, [])
 
   const handle = useCallback((c: Command) => {
@@ -75,8 +111,11 @@ export function Deck({ follow = null }: { follow?: string | null }) {
       case "goto": d?.slide(Math.max(0, Math.min(SLIDES.length - 1, c.index))); break
       case "trigger": trigger(); break
       case "replay": replay(); break
-      case "laser": setLaser({ x: c.x, y: c.y, mode: c.mode }); break
-      case "laserEnd": setLaser(null); break
+      case "laser":
+        laserAt.current = Date.now()
+        setLaser((l) => (l && l.x === c.x && l.y === c.y && l.mode === c.mode ? l : { x: c.x, y: c.y, mode: c.mode }))
+        break
+      case "laserEnd": laserAt.current = 0; setLaser(null); break
       case "orbit": st?.orbitBy(c.dx, c.dy); break
       case "zoom": st?.zoomBy(c.delta); break
       case "scene":
@@ -87,9 +126,10 @@ export function Deck({ follow = null }: { follow?: string | null }) {
       case "sound": snd(c.name, true); break
       case "sounds": setSounds(c.on); break
       case "blackout": setBlackout((b) => !b); break
+      case "fullscreen": requestFull(); break
       case "clock": setStartedAt(c.action === "start" ? Date.now() : null); break
     }
-  }, [trigger, replay, snd])
+  }, [trigger, replay, snd, requestFull])
 
   // ---------------------------------------------------------------- stage
   useEffect(() => {
@@ -111,6 +151,7 @@ export function Deck({ follow = null }: { follow?: string | null }) {
       keyboard: follow ? false : {
         66: () => setBlackout((b) => !b), 190: () => setBlackout((b) => !b),
         81: () => setQr((q) => !q), 83: () => setSounds((s) => !s), 84: () => trigger(), 82: () => replay(),
+        70: () => toggleFull(), // Reveal's own F would put only the slides in full screen, without the 3D stage
       },
     })
     let alive = true
@@ -136,7 +177,7 @@ export function Deck({ follow = null }: { follow?: string | null }) {
       try { deck.destroy() } catch { /* not initialised yet */ }
       deckRef.current = null
     }
-  }, [trigger, replay, follow])
+  }, [trigger, replay, follow, toggleFull])
 
   // slide change: stage scene, sound, clock
   const first = useRef(true)
@@ -146,7 +187,6 @@ export function Deck({ follow = null }: { follow?: string | null }) {
     if (first.current) { first.current = false; return }
     snd(def.enterSound ?? "whoosh")
     if (index > 0) setStartedAt((t) => t ?? Date.now())
-    setLaser(null)
     setHint(false)
   }, [index, stage, snd])
 
@@ -180,7 +220,12 @@ export function Deck({ follow = null }: { follow?: string | null }) {
     socketRef.current = sock
     sock.on("connect", () => setOnline(true))
     sock.on("disconnect", () => setOnline(false))
-    sock.on("joined", () => setFollowErr(null))
+    let offered = false
+    sock.on("joined", () => {
+      setFollowErr(null)
+      // invite the teammate into full screen once (needs their click: browsers refuse it otherwise)
+      if (!offered && !isFullscreen()) { offered = true; setFsPrompt("Watch in full screen · click anywhere") }
+    })
     sock.on("denied", (d: { reason: string }) => setFollowErr(d.reason))
     sock.on("state", (st: SlideState) => applyRef.current(st))
     sock.on("cmd", (c: Command) => {
@@ -240,9 +285,9 @@ export function Deck({ follow = null }: { follow?: string | null }) {
       index, total: SLIDES.length, fragment: 0, fragments: 0, title: def.title, kicker: `Slide ${index + 1}`,
       speaker: def.speaker, notes: def.notes, scene: def.scene, interactive3d: Boolean(def.interactive3d),
       trigger: def.trigger ?? null, startedAt, blackout, sounds, titles: SLIDES.map((x) => x.title),
-      fx: { trigger: triggers[index], replay: replays[index] },
+      fx: { trigger: triggers[index], replay: replays[index] }, fullscreen: full,
     }
-  }, [index, startedAt, blackout, sounds, triggers, replays])
+  }, [index, startedAt, blackout, sounds, triggers, replays, full])
   useEffect(() => { if (!follow) socketRef.current?.emit("state", state) }, [state, session, follow])
 
   // ---------------------------------------------------------------- mouse: HUD, audio unlock, orbit on 3D slides
@@ -299,7 +344,8 @@ export function Deck({ follow = null }: { follow?: string | null }) {
       <Blackout on={blackout} />
       <Hud visible={hud} remotes={remotes} sounds={sounds} audioOk={audioOk} hint={hint && !follow} index={index} total={SLIDES.length}
         follow={follow} online={online} followErr={followErr}
-        onQr={() => setQr((q) => !q)} onSound={() => { unlockAudio(); setAudioOk(true); setSounds((s) => !s) }} onFull={toggleFull} />
+        onQr={() => setQr((q) => !q)} onSound={() => { unlockAudio(); setAudioOk(true); setSounds((s) => !s) }} onFull={toggleFull} full={full} />
+      <FullscreenPrompt text={fsPrompt} onDismiss={toggleFull} />
       {!follow && <QrPanel open={qr} links={links} room={session?.room ?? null} remotes={remotes} online={online} onClose={() => setQr(false)} />}
     </>
   )

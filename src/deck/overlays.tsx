@@ -1,5 +1,5 @@
 // Presenter overlays: laser pointer, pairing QR, controls HUD, chart tooltip, blackout.
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { AnimatePresence, motion } from "motion/react"
 import QRCode from "qrcode"
 import { cn } from "@/lib/utils"
@@ -7,22 +7,78 @@ import { cn } from "@/lib/utils"
 // ------------------------------------------------------------------ laser
 export interface LaserState { x: number; y: number; mode: "dot" | "spotlight" }
 
-/** x, y are 0..1 within the slide canvas (so letterboxing never shifts the dot). */
+/**
+ * x, y are 0..1 within the slide canvas (so letterboxing never shifts the dot). Points arrive at network pace,
+ * irregularly: the dot eases toward the latest one every frame instead of jumping, and snaps when it reappears.
+ */
 export function Laser({ laser, slideRect }: { laser: LaserState | null; slideRect: DOMRect | null }) {
-  if (!laser || !slideRect) return null
-  const px = slideRect.left + laser.x * slideRect.width, py = slideRect.top + laser.y * slideRect.height
-  if (laser.mode === "spotlight") {
-    const r = Math.max(110, slideRect.width * 0.11)
-    return (
-      <div className="pointer-events-none fixed inset-0 z-[40] transition-[background] duration-75"
-        style={{ background: `radial-gradient(circle ${r}px at ${px}px ${py}px, transparent 0, transparent ${r * 0.82}px, rgba(4,3,2,0.82) ${r}px)` }} />
-    )
-  }
+  const dotRef = useRef<HTMLDivElement>(null), spotRef = useRef<HTMLDivElement>(null)
+  const target = useRef<{ x: number; y: number } | null>(null), pos = useRef<{ x: number; y: number } | null>(null)
+  const mode = laser?.mode ?? "dot"
+  const r = slideRect ? Math.max(110, slideRect.width * 0.11) : 110
+
+  useEffect(() => {
+    if (!laser || !slideRect) { target.current = null; pos.current = null; return }
+    target.current = { x: slideRect.left + laser.x * slideRect.width, y: slideRect.top + laser.y * slideRect.height }
+  }, [laser, slideRect])
+
+  const on = Boolean(laser && slideRect)
+  useEffect(() => {
+    if (!on) return
+    let raf = 0, last = performance.now()
+    const tick = (now: number) => {
+      const t = target.current
+      if (t) {
+        const k = 1 - Math.exp(-(now - last) / 40) // ~40 ms time constant, independent of frame rate
+        pos.current = pos.current ? { x: pos.current.x + (t.x - pos.current.x) * k, y: pos.current.y + (t.y - pos.current.y) * k } : { ...t }
+        const { x, y } = pos.current
+        if (dotRef.current) dotRef.current.style.transform = `translate3d(${x}px, ${y}px, 0)`
+        if (spotRef.current) spotRef.current.style.background =
+          `radial-gradient(circle ${r}px at ${x}px ${y}px, transparent 0, transparent ${r * 0.82}px, rgba(4,3,2,0.82) ${r}px)`
+      }
+      last = now
+      raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [on, r, mode])
+
+  if (!on) return null
+  if (mode === "spotlight") return <div ref={spotRef} className="pointer-events-none fixed inset-0 z-[40]" />
   return (
-    <div className="pointer-events-none fixed left-0 top-0 z-[40]" style={{ transform: `translate3d(${px}px, ${py}px, 0)`, transition: "transform 45ms linear" }}>
+    <div ref={dotRef} className="laser-dot pointer-events-none fixed left-0 top-0 z-[40]" style={{ transform: "translate3d(-100px, -100px, 0)" }}>
       <div className="absolute -left-[22px] -top-[22px] h-[44px] w-[44px] rounded-full bg-[#ff4a3d]/25 blur-md" />
       <div className="absolute -left-[7px] -top-[7px] h-[14px] w-[14px] rounded-full bg-[#ff5a4a] shadow-[0_0_18px_6px_rgba(255,74,61,0.65)] ring-2 ring-white/70" />
     </div>
+  )
+}
+
+// ------------------------------------------------------------------ full screen prompt
+/** Browsers only allow full screen from a click or key on this machine: the phone (or a follower joining) asks, the next click does it. */
+export function FullscreenPrompt({ text, onDismiss }: { text: string | null; onDismiss: () => void }) {
+  return (
+    <AnimatePresence>
+      {text && (
+        <motion.button onClick={onDismiss}
+          className="fixed bottom-8 left-1/2 z-[58] flex -translate-x-1/2 items-center gap-3 rounded-full border border-gold/50 bg-panel/90 py-3 pl-4 pr-6 text-[15px] text-ivory shadow-2xl backdrop-blur-xl"
+          initial={{ opacity: 0, y: 16, scale: 0.96 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 12, scale: 0.98 }}
+          transition={{ type: "spring", stiffness: 380, damping: 30 }}>
+          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-gold/15 text-gold"><FullIcon full={false} /></span>
+          {text}
+          <kbd className="ml-1 rounded border border-line px-1.5 text-[12px] text-faint">F</kbd>
+        </motion.button>
+      )}
+    </AnimatePresence>
+  )
+}
+
+export function FullIcon({ full }: { full: boolean }) {
+  return (
+    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden>
+      {full
+        ? <path d="M5 1v4H1M9 1v4h4M5 13V9H1M9 13V9h4" />
+        : <path d="M1 5V1h4M13 5V1H9M1 9v4h4M13 9v4H9" />}
+    </svg>
   )
 }
 
@@ -86,8 +142,8 @@ export function QrPanel({ open, links, room, remotes, online, onClose }: {
 }
 
 // ------------------------------------------------------------------ HUD (appears on mouse move)
-export function Hud({ visible, remotes, sounds, audioOk, onQr, onSound, onFull, hint, index, total, follow, online, followErr }: {
-  visible: boolean; remotes: number; sounds: boolean; audioOk: boolean; onQr: () => void; onSound: () => void; onFull: () => void; hint: boolean; index: number; total: number
+export function Hud({ visible, remotes, sounds, audioOk, onQr, onSound, onFull, full, hint, index, total, follow, online, followErr }: {
+  visible: boolean; remotes: number; sounds: boolean; audioOk: boolean; onQr: () => void; onSound: () => void; onFull: () => void; full: boolean; hint: boolean; index: number; total: number
   follow: string | null; online: boolean; followErr: string | null
 }) {
   const btn = "flex h-10 items-center gap-2 rounded-full border border-line bg-panel/80 px-4 text-[13px] text-ivory backdrop-blur-md transition-colors hover:border-gold/60 hover:text-gold"
@@ -104,7 +160,7 @@ export function Hud({ visible, remotes, sounds, audioOk, onQr, onSound, onFull, 
           </button>
         )}
         <button className={btn} onClick={onSound} title="Sound effects (S)">{sounds ? (audioOk ? "Sound on" : "Click to enable sound") : "Sound off"}<kbd className="text-faint">S</kbd></button>
-        <button className={btn} onClick={onFull} title="Full screen (F)">Full screen<kbd className="text-faint">F</kbd></button>
+        <button className={btn} onClick={onFull} title="Full screen (F, or double-click)"><FullIcon full={full} />{full ? "Exit full screen" : "Full screen"}<kbd className="text-faint">F</kbd></button>
       </div>
       {follow && (followErr || !online) && (
         <div className="fixed left-1/2 top-6 z-[50] -translate-x-1/2 rounded-full border border-[#D9A441]/40 bg-panel/90 px-5 py-2.5 text-[14px] text-[#E8C27A] backdrop-blur-md">
@@ -117,7 +173,7 @@ export function Hud({ visible, remotes, sounds, audioOk, onQr, onSound, onFull, 
         {hint && (
           <motion.div className="fixed bottom-6 left-1/2 z-[50] -translate-x-1/2 rounded-full border border-line bg-panel/85 px-5 py-2.5 text-[14px] text-mute backdrop-blur-md"
             initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }}>
-            <b className="text-ivory">→</b> next · <b className="text-ivory">Q</b> pair your phone · <b className="text-ivory">F</b> full screen · <b className="text-ivory">T</b> slide action · <b className="text-ivory">B</b> blackout
+            <b className="text-ivory">→</b> next · <b className="text-ivory">Q</b> pair your phone · <b className="text-ivory">F</b> or double-click: full screen · <b className="text-ivory">T</b> slide action · <b className="text-ivory">B</b> blackout
           </motion.div>
         )}
       </AnimatePresence>
