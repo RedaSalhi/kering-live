@@ -1,14 +1,13 @@
-// Presenter screen: one Three.js stage behind a Reveal.js deck, driven by keyboard, mouse or the phone (Socket.IO).
+// Presenter screen: one Three.js stage behind a Reveal.js deck, driven by keyboard, mouse or the phone (Socket.IO locally, WebSockets via the public relay).
 // Follow mode (?follow=ROOM): a teammate's own copy of the deck, kept in sync with the presenter over the relay,
 // so everyone on a video call sees the slides in full quality at home.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Reveal from "reveal.js"
-import type { Socket } from "socket.io-client"
 import { Stage } from "@/stage/Stage"
 import { SLIDES } from "@/deck/slides"
 import { progressBus } from "@/deck/bus"
 import { Laser, QrPanel, Hud, Tooltip, Blackout, type LaserState } from "@/deck/overlays"
-import { connect, wakeRelay, RELAY_URL } from "@/lib/socket"
+import { connect, wakeRelay, RELAY_URL, type Link } from "@/lib/socket"
 import { play, unlockAudio, audioReady } from "@/lib/sound"
 import type { Command, SlideState, SoundName } from "@/lib/protocol"
 import { prefersReducedMotion } from "@/lib/utils"
@@ -20,7 +19,7 @@ export function Deck({ follow = null }: { follow?: string | null }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const revealRef = useRef<HTMLDivElement>(null)
   const deckRef = useRef<RevealApi | null>(null)
-  const socketRef = useRef<Socket | null>(null)
+  const socketRef = useRef<Link | null>(null)
   const [stage, setStage] = useState<Stage | null>(null)
   const [index, setIndex] = useState(0)
   const [replays, setReplays] = useState<number[]>(() => SLIDES.map(() => 0))
@@ -205,6 +204,7 @@ export function Deck({ follow = null }: { follow?: string | null }) {
     sock.on("disconnect", () => setOnline(false))
     sock.on("session", (s: { room: string; key: string; remotes: number }) => {
       setSession({ room: s.room, key: s.key }); setRemotes(s.remotes)
+      Object.assign(sock.auth, { room: s.room, key: s.key }) // a dropped connection resumes the same room
       sessionStorage.setItem(SESSION_KEY, JSON.stringify({ room: s.room, key: s.key }))
     })
     sock.on("presence", (p: { remotes: number }) => setRemotes(p.remotes))

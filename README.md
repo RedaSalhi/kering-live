@@ -20,24 +20,29 @@ For development: `npm run dev` (Vite on port 5173, socket server on 3001, hot re
 
 ## Present online (everyone at home, on a video call)
 
-The deck is published on GitHub Pages and a small Socket.IO relay runs on Render (free). Nobody needs to be on the same network.
+Live at **https://redasalhi.github.io/kering-live/**. The deck is on GitHub Pages; a small WebSocket relay runs on
+Cloudflare Workers (free, `relay/`). Nobody needs to be on the same network.
 
-1. One person opens `https://<user>.github.io/<repo>/`, shares the screen on Zoom or Teams, presses **Q**.
+1. One person opens the deck, shares the screen on Zoom or Teams, presses **Q**.
 2. The pairing panel gives two links to paste in the call's chat:
    - **Control** (`?remote&room=…&key=…`): the phone or laptop remote. Each speaker drives their own slides.
    - **Watch** (`?follow=ROOM`): the deck itself, kept in sync (slide, actions, laser, 3D camera), in full quality at home.
-3. Open the deck about a minute before starting: the free relay sleeps after 15 minutes idle and the page wakes it ("Connecting to relay…" until it answers).
+3. Reloading the presenter tab keeps the same room, so the links already shared keep working.
 
-### One-time setup
+### Setup (done once)
 
-1. Push this folder to a GitHub repository (it is the repository root).
-2. On [render.com](https://render.com): **New > Blueprint**, pick the repository; `render.yaml` creates `kering-live-relay`.
-   Set `ALLOWED_ORIGINS` to `https://<user>.github.io` (no path). Note the service URL, e.g. `https://kering-live-relay.onrender.com`.
-3. On GitHub: **Settings > Pages > Source: GitHub Actions**, and **Settings > Secrets and variables > Actions > Variables > New**: `SOCKET_URL` = the Render URL.
-4. Run the **Deploy to GitHub Pages** workflow (or push to `main`). Every push redeploys.
+1. This folder is the repository root (`RedaSalhi/kering-live`). **Settings > Pages > Source: GitHub Actions.**
+2. Relay: `cd relay && npx wrangler deploy` (Cloudflare account, `npx wrangler login` first). `ALLOWED_ORIGINS` in
+   `relay/wrangler.jsonc` lists the sites allowed to connect. It prints the URL, e.g. `https://kering-live-relay.<you>.workers.dev`.
+3. Repository variable `SOCKET_URL` = that URL (**Settings > Secrets and variables > Actions > Variables**). Every push to
+   `main` rebuilds and redeploys the deck.
 
-Test the public setup locally: `npm run relay` with `ALLOWED_ORIGINS=http://localhost:4180 PORT=3100`, then
-`VITE_BASE=/kering-live/ VITE_SOCKET_URL=http://localhost:3100 npm run build` and `VITE_BASE=/kering-live/ npx vite preview --port 4180`.
+Test the public setup locally: `cd relay && npx wrangler dev --port 8787 --var ALLOWED_ORIGINS:http://localhost:4180`, then
+`VITE_BASE=/kering-live/ VITE_SOCKET_URL=http://localhost:8787 npm run build` and `VITE_BASE=/kering-live/ npx vite preview --port 4180`.
+
+The relay speaks the same protocol as `server/index.js` (JSON `[event, data]` frames over plain WebSockets; one Durable
+Object per room, which hibernates when idle and is erased six hours after the presenter leaves). Locally, `npm start` still
+uses Socket.IO on the laptop.
 
 ## Laptop keys
 
@@ -78,7 +83,7 @@ Reduced-motion is respected: entrances, morphs and counters jump to their final 
 ## Limits
 
 - Local mode (`npm run present`): the phone and the laptop must be on the same network. Online mode removes this limit.
-- Online mode: the free relay sleeps when idle and takes up to a minute to wake; anyone with the **Control** link can drive the slides, so share it only in the call.
+- Online mode: anyone with the **Control** link can drive the slides, so share it only in the call.
 - Browsers do not let a page go full screen or play sound by itself: press F and click once on the laptop.
 - The laser uses a touch pad on the phone, not the phone's gyroscope (that would need HTTPS on the local network).
 - Built for a laptop or projector in landscape. On a 16:10 screen the 16:9 slides get thin black bands.

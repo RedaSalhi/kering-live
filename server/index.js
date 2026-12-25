@@ -3,8 +3,7 @@
 //
 //   npm start        production: app + sockets on PORT (default 3000)
 //   npm run dev      development: this server on 3001, Vite on 5173 proxies /socket.io and /api here
-//   RELAY_ONLY=1     public relay (e.g. on Render) for the GitHub Pages build: sockets only, no app.
-//                    ALLOWED_ORIGINS=https://you.github.io (comma-separated) lists who may connect.
+//   The online build (GitHub Pages) uses the Cloudflare relay in relay/ instead, with the same messages.
 //
 // Pairing: each presenter screen opens a room with a random key. The QR code carries both; a phone that
 // does not know the key cannot join or send commands.
@@ -18,24 +17,18 @@ import fs from "node:fs"
 import { Server } from "socket.io"
 
 const DEV = process.argv.includes("--dev")
-const RELAY = process.env.RELAY_ONLY === "1"
 const PORT = Number(process.env.PORT || (DEV ? 3001 : 3000))
 const ROOT = path.dirname(fileURLToPath(import.meta.url))
 const DIST = path.resolve(ROOT, "..", "dist")
-const ORIGINS = (process.env.ALLOWED_ORIGINS || "").split(",").map((o) => o.trim().replace(/\/+$/, "")).filter(Boolean)
-// dev: anyone (Vite proxy); relay: the listed origins (all if none listed); local production: same origin only
-const cors = DEV ? { origin: true } : RELAY ? { origin: ORIGINS.length ? ORIGINS : true } : undefined
+// dev: anyone (Vite proxy); production: same origin only
+const cors = DEV ? { origin: true } : undefined
 
 const app = express()
 const http = createServer(app)
 const io = new Server(http, {
   cors, pingInterval: 10000, pingTimeout: 8000, maxHttpBufferSize: 64 * 1024,
-  // CORS does not cover WebSocket upgrades: check the Origin header ourselves on the public relay
-  allowRequest: (req, cb) => cb(null, !RELAY || !ORIGINS.length || ORIGINS.includes(String(req.headers.origin || "").replace(/\/+$/, ""))),
 })
 
-// wake-up / health probe (Render free instances sleep; the deck pings this on load)
-app.get("/health", (_req, res) => { res.set("Access-Control-Allow-Origin", "*"); res.json({ ok: true, rooms: rooms.size }) })
 
 /** LAN IPv4 addresses, best first (Wi-Fi/Ethernet private ranges before anything else). */
 function lanAddresses() {
@@ -57,7 +50,7 @@ app.get("/api/info", (_req, res) => {
 // ------------------------------------------------------------------ rooms
 /** room id -> { key, presenter: socket id | null, state: last slide state, remotes: Set<socket id>, seen: ms } */
 const rooms = new Map()
-// a public relay must not keep rooms forever: drop those without a presenter for 6 hours
+// drop rooms without a presenter for 6 hours
 setInterval(() => {
   const now = Date.now()
   for (const [k, r] of rooms) if (!r.presenter && now - r.seen > 6 * 3600 * 1000) rooms.delete(k)
@@ -157,9 +150,7 @@ io.on("connection", (socket) => {
 })
 
 // ------------------------------------------------------------------ static app (production)
-if (RELAY) {
-  app.get("/", (_req, res) => res.type("text").send("Kering Live relay is running."))
-} else if (!DEV) {
+if (!DEV) {
   if (!fs.existsSync(DIST)) {
     console.error("No build found. Run `npm run build` first (or `npm run present`).")
     process.exit(1)
@@ -171,7 +162,6 @@ if (RELAY) {
 http.listen(PORT, "0.0.0.0", () => {
   const lan = lanAddresses()[0]
   const ui = DEV ? 5173 : PORT
-  if (RELAY) { console.log(`Kering Live relay on :${PORT}, origins: ${ORIGINS.join(", ") || "any"}`); return }
   console.log(`\n  Kering Live ${DEV ? "(dev sockets)" : ""}`)
   console.log(`  Presentation  http://localhost:${ui}`)
   if (lan) console.log(`  On your Wi-Fi http://${lan}:${ui}   (the phone must be on the same network)`)

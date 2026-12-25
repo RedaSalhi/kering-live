@@ -1,8 +1,7 @@
 // Phone remote: opened from the QR code on the presenter screen. Big thumb targets, haptics, safe areas.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { AnimatePresence, motion } from "motion/react"
-import type { Socket } from "socket.io-client"
-import { connect, wakeRelay, RELAY_URL } from "@/lib/socket"
+import { connect, wakeRelay, RELAY_URL, type Link } from "@/lib/socket"
 import type { Command, SlideState, SoundName } from "@/lib/protocol"
 import { cn, asset } from "@/lib/utils"
 
@@ -14,7 +13,7 @@ const buzz = (ms = 8) => { try { navigator.vibrate?.(ms) } catch { /* iOS has no
 export function Remote() {
   const params = new URLSearchParams(location.search)
   const room = params.get("room"), key = params.get("key")
-  const sockRef = useRef<Socket | null>(null)
+  const sockRef = useRef<Link | null>(null)
   const [conn, setConn] = useState<Conn>(room && key ? "connecting" : "denied")
   const [reason, setReason] = useState(room && key ? "" : "Scan the QR code on the presentation screen (press Q on the laptop).")
   const [s, setS] = useState<SlideState | null>(null)
