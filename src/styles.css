@@ -1,0 +1,74 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "@fontsource/playfair-display/400.css";
+@import "@fontsource/playfair-display/400-italic.css";
+@import "@fontsource/playfair-display/600.css";
+/* Reveal's core CSS goes in the base layer so Tailwind utilities win; Tailwind preflight replaces reveal's reset. */
+@import "reveal.js/reveal.css" layer(base);
+
+/* ------------------------------------------------------------------ tokens
+   Maison noire: warm black, ivory type, Kering gold. Chart colours are the validated dark palette of the
+   PDF deck (accent #C08A3A, blue #4C86BE, red #C2574C on #111111). */
+@theme {
+  --font-sans: "Inter Variable", "Inter", system-ui, sans-serif;
+  --font-display: "Playfair Display", "Times New Roman", serif;
+
+  --color-noir: #0a0908;
+  --color-panel: #14120f;
+  --color-raise: #1c1a16;
+  --color-line: #2b2926;
+  --color-ivory: #f4f0e8;
+  --color-mute: #a9a296;
+  --color-faint: #6e675e;
+  --color-gold: #d2a55a;
+  --color-gold-deep: #c08a3a;
+  --color-up: #4c86be;
+  --color-down: #c2574c;
+  --color-sell: #a8433a;
+
+  --animate-marquee: marquee var(--duration) infinite linear;
+  --animate-marquee-vertical: marquee-vertical var(--duration) linear infinite;
+  --animate-shiny-text: shiny-text 8s infinite;
+  --animate-shine: shine var(--duration) infinite linear;
+
+  @keyframes marquee { from { transform: translateX(0) } to { transform: translateX(calc(-100% - var(--gap))) } }
+  @keyframes marquee-vertical { from { transform: translateY(0) } to { transform: translateY(calc(-100% - var(--gap))) } }
+  @keyframes shiny-text {
+    0%, 90%, 100% { background-position: calc(-100% - var(--shiny-width)) 0 }
+    30%, 60% { background-position: calc(100% + var(--shiny-width)) 0 }
+  }
+  @keyframes shine { 0% { background-position: 0% 0% } 50% { background-position: 100% 100% } to { background-position: 0% 0% } }
+}
+
+html, body, #root { height: 100%; background: var(--color-noir); color: var(--color-ivory); }
+body { font-family: var(--font-sans); -webkit-font-smoothing: antialiased; font-feature-settings: "ss01", "cv11"; }
+::selection { background: color-mix(in oklab, var(--color-gold) 35%, transparent); }
+.tnum { font-variant-numeric: tabular-nums; }
+.spaced { letter-spacing: 0.22em; text-transform: uppercase; }
+
+/* ------------------------------------------------------------------ reveal overrides */
+.reveal-viewport { background: transparent !important; }
+.reveal { font-family: var(--font-sans); color: var(--color-ivory); font-size: 24px; }
+.reveal .slides { text-align: left; }
+.reveal .slides > section { padding: 0; height: 1080px; width: 1920px; }
+.reveal .slides section { line-height: 1.35; }
+.reveal .progress { display: none; }
+/* fade + a hint of depth: the outgoing slide recedes, the incoming one settles */
+.reveal .slides > section { transition-property: transform, opacity, visibility !important; }
+.reveal .slides > section.past { transform: scale(0.985) !important; }
+.reveal .slides > section.future { transform: scale(1.015) !important; }
+
+/* SVG marks animated by GSAP grow from their own box */
+.chart [class*="anim-bar"], .chart .anim-hbar, .chart .anim-dot { transform-box: fill-box; }
+.chart text { font-family: var(--font-sans); }
+
+/* the stage canvas sits behind the deck */
+.stage-canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; z-index: 0; }
+.deck-layer { position: fixed; inset: 0; z-index: 1; }
+
+/* anchors projected from 3D */
+.anchor { position: absolute; left: 0; top: 0; pointer-events: none; transition: opacity 0.35s ease; will-change: transform; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }
+}
